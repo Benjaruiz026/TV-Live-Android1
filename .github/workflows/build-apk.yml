@@ -23,6 +23,7 @@ jobs:
 
       - name: Remove invalid duplicate images
         run: rm -f app/src/main/res/drawable/[0-9]*.png
+        
       - name: Build debug APK
         run: gradle :app:assembleDebug
 
