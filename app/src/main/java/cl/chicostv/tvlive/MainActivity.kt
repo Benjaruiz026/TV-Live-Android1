@@ -83,15 +83,12 @@ class MainActivity : Activity() {
     private var pairDialog: AlertDialog? = null
     private var pairQrView: ImageView? = null
     private val logoCache = mutableMapOf<String, Bitmap>()
-    private var backPressCount = 0
-    private val backPressReset = Runnable {
-        val count = backPressCount
-        backPressCount = 0
-        if (count > 0) {
-            if (pairActive) { pairDialog?.dismiss(); pairActive = false }
-            else if (fullscreen) leaveFullscreen()
-            else super.onBackPressed()
-        }
+    private var backHoldTriggered = false
+    private val backHoldAction = Runnable {
+        backHoldTriggered = true
+        if (fullscreen) leaveFullscreen()
+        if (pairActive) { pairDialog?.dismiss(); pairActive = false }
+        showSettings()
     }
     private val tick = object : Runnable { override fun run() { clock.text = nowText() + "   |   Canales"; if (fullscreen) updateOverlay(); if (playing >= 0 && player.playbackState == Player.STATE_BUFFERING && bufferingSince > 0 && System.currentTimeMillis() - bufferingSince > 15000) showNoSignal(); handler.postDelayed(this, 1000) } }
     private val hideControls = Runnable { if (fullscreen && player.isPlaying) { fullOverlay.visibility = View.GONE; controlsVisible = false } }
@@ -125,16 +122,25 @@ class MainActivity : Activity() {
         // Roku's PlayerScene is authored at 1280x720. Keep those exact coordinates
         // and scale the whole guide uniformly for the TiVo's output resolution.
         pageContent = FrameLayout(this).apply { setBackgroundColor(bg) }
-        root.addView(pageContent, FrameLayout.LayoutParams(1280, 720))
+        // Las medidas de la interfaz están expresadas en dp. El contenedor ocupa
+        // toda la pantalla y se escala desde su esquina superior izquierda para
+        // evitar el recorte/desplazamiento causado por mezclar dp con píxeles.
+        pageContent.pivotX = 0f
+        pageContent.pivotY = 0f
+        root.addView(pageContent, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v.width > 0 && v.height > 0) {
-                val scale = minOf(v.width / 1280f, v.height / 720f)
+                val density = resources.displayMetrics.density
+                val designWidthPx = 1280f * density
+                val designHeightPx = 720f * density
+                val scale = minOf(v.width / designWidthPx, v.height / designHeightPx)
                 pageContent.scaleX = scale
                 pageContent.scaleY = scale
-                pageContent.translationX = (v.width - 1280f * scale) / 2f
-                pageContent.translationY = (v.height - 720f * scale) / 2f
+                pageContent.translationX = (v.width - designWidthPx * scale) / 2f
+                pageContent.translationY = (v.height - designHeightPx * scale) / 2f
             }
         }
+        pageContent.layoutParams = FrameLayout.LayoutParams(1280, 720).apply { gravity = Gravity.TOP or Gravity.LEFT }
 
         previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply {
@@ -150,7 +156,7 @@ class MainActivity : Activity() {
 
         channelTitle = label("TV Live", 26, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         pageContent.addView(channelTitle, FrameLayout.LayoutParams(810, 50).apply { leftMargin = 445; topMargin = 25 })
-        status = label("Escanea el código QR o pulsa BACK 3 veces para configurar tu lista M3U.", 17, Color.LTGRAY, false).apply { maxLines = 4; gravity = Gravity.CENTER }
+        status = label("Escanea el código QR o mantén BACK para configurar tu lista M3U.", 17, Color.LTGRAY, false).apply { maxLines = 4; gravity = Gravity.CENTER }
         pageContent.addView(status, FrameLayout.LayoutParams(810, 110).apply { leftMargin = 445; topMargin = 85 })
 
         val header = View(this).apply { setBackgroundColor(Color.rgb(53, 70, 80)) }
@@ -164,7 +170,7 @@ class MainActivity : Activity() {
         }
         guideRows = FrameLayout(this)
         pageContent.addView(guideRows, FrameLayout.LayoutParams(1280, 680))
-        val hint = label("OK: reproducir / pantalla completa     ↑ ↓: canales     BACK x3: configuración", 14, Color.LTGRAY, false).apply { gravity = Gravity.CENTER }
+        val hint = label("OK: reproducir / pantalla completa     CH+/CH−: cambiar canal     Mantén BACK: configuración", 14, Color.LTGRAY, false).apply { gravity = Gravity.CENTER }
         pageContent.addView(hint, FrameLayout.LayoutParams(1240, 35).apply { leftMargin = 20; topMargin = 681 })
 
         fullOverlay = LinearLayout(this).apply {
@@ -417,7 +423,11 @@ class MainActivity : Activity() {
         val back = playerControl("‹  VOLVER").apply { setOnClickListener { leaveFullscreen() } }
         pauseButton = playerControl(if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR").apply { setOnClickListener { togglePlayback(); showControls() } }
         liveButton = playerControl("●  EN VIVO").apply { visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } }
-        fullControls.addView(back); fullControls.addView(pauseButton); fullControls.addView(liveButton)
+        listOf(back, pauseButton, liveButton).forEach { control ->
+            val params = LinearLayout.LayoutParams(210, 76)
+            params.setMargins(14, 0, 14, 0)
+            fullControls.addView(control, params)
+        }
         fullOverlay.addView(fullControls, LinearLayout.LayoutParams(-1, 90))
         controlChoice = 1
         back.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 0 }
@@ -433,13 +443,27 @@ class MainActivity : Activity() {
     }
 
     private fun playerControl(caption: String): TextView = TextView(this).apply {
-        text = caption; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        isFocusable = true; isFocusableInTouchMode = true; setPadding(28, 16, 28, 16)
-        background = rounded(Color.rgb(31, 48, 67), 12)
+        text = caption
+        textSize = 18f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        minWidth = 190
+        minHeight = 66
+        setPadding(30, 18, 30, 18)
+        background = rounded(Color.rgb(25, 42, 62), 18)
+        elevation = 6f
         setOnFocusChangeListener { view, focused ->
-            view.background = rounded(if (focused) Color.rgb(37, 133, 220) else Color.rgb(31, 48, 67), 12)
-            setTextColor(if (focused) Color.WHITE else Color.LTGRAY)
-            view.scaleX = if (focused) 1.05f else 1f; view.scaleY = if (focused) 1.05f else 1f
+            view.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (focused) intArrayOf(Color.rgb(49, 153, 238), Color.rgb(24, 103, 190))
+                else intArrayOf(Color.rgb(49, 67, 88), Color.rgb(25, 42, 62))
+            ).apply { cornerRadius = 18f; setStroke(if (focused) 3 else 1, if (focused) Color.WHITE else Color.rgb(80, 105, 130)) }
+            view.scaleX = if (focused) 1.08f else 1f
+            view.scaleY = if (focused) 1.08f else 1f
+            view.alpha = if (focused) 1f else .88f
         }
     }
 
@@ -536,16 +560,19 @@ class MainActivity : Activity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event?.repeatCount == 0) {
-                backPressCount++
-                handler.removeCallbacks(backPressReset)
-                if (backPressCount >= 3) {
-                    backPressCount = 0
-                    if (pairActive) { pairDialog?.dismiss(); pairActive = false }
-                    if (fullscreen) leaveFullscreen()
-                    showSettings()
-                } else handler.postDelayed(backPressReset, 650)
+            if (event?.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                backHoldTriggered = false
+                handler.removeCallbacks(backHoldAction)
+                handler.postDelayed(backHoldAction, 850)
             }
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP) {
+            zap(1)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
+            zap(-1)
             return true
         }
         if (fullscreen) {
@@ -575,7 +602,36 @@ class MainActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun zap(direction: Int) { if (channels.isEmpty()) return; selected = ((playing.coerceAtLeast(0) + direction) + channels.size) % channels.size; if (fullscreen) { leaveFullscreen(); playSelected(); enterFullscreen() } else playSelected() }
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            handler.removeCallbacks(backHoldAction)
+            if (!backHoldTriggered) {
+                if (pairActive) {
+                    pairDialog?.dismiss()
+                    pairActive = false
+                } else if (fullscreen) {
+                    leaveFullscreen()
+                } else {
+                    super.onBackPressed()
+                }
+            }
+            backHoldTriggered = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun zap(direction: Int) {
+        if (channels.isEmpty()) return
+        selected = ((playing.coerceAtLeast(0) + direction) + channels.size) % channels.size
+        if (fullscreen) {
+            playSelected()
+            channelTitle.text = channels[selected].name
+            updateOverlay()
+        } else {
+            drawGuide()
+        }
+    }
 
     private fun showSettings() {
         val options = arrayOf("Introducir enlace M3U", "Vincular mediante código QR", "Configurar guía EPG", "Eliminar lista guardada", "Cerrar")
