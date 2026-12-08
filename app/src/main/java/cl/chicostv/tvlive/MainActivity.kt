@@ -57,8 +57,8 @@ class MainActivity : Activity() {
     private lateinit var noSignalPreview: FrameLayout
     private lateinit var fullControls: LinearLayout
     private lateinit var fullTitle: TextView
-    private lateinit var pauseButton: Button
-    private lateinit var liveButton: Button
+    private lateinit var pauseButton: TextView
+    private lateinit var liveButton: TextView
     private var controlsVisible = false
     private var controlChoice = 1
     private var pausedAt = 0L
