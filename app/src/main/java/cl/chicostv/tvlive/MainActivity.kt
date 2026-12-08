@@ -361,12 +361,16 @@ class MainActivity : Activity() {
     // NTV usa el logo de la M3U; los otros cinco usan las imágenes indicadas por el usuario.
     // Solo se fuerzan estos seis canales; los demás conservan sus logos actuales.
     private val preferredChannelLogos = mapOf(
-        "ntv" to "https://cdn.m3u.cl/logo/45_NTV.png",
+        "ntv" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/18/Logotipo_de_NTV.svg/1280px-Logotipo_de_NTV.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
         "nick jr" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Nick_Jr._logo_2023_%28outline%29.svg/1280px-Nick_Jr._logo_2023_%28outline%29.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
         "nickelodeon teen" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/55/TeenNick_logo_2023.svg/1920px-TeenNick_logo_2023.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail",
         "bob esponja 24/7" to "https://static.wikia.nocookie.net/doblaje/images/3/39/Bob_Esponja_logo.png/revision/latest?cb=20210627192448&path-prefix=es",
         "icarly 24/7" to "https://static.wikia.nocookie.net/samcat/images/6/63/Icarly-logo-2.png/revision/latest?cb=20130210003102&path-prefix=es",
-        "mr. bean 24/7" to "https://static.wikia.nocookie.net/logopedia/images/7/78/Mr._Bean_%28animated_series%2C_stacked%29.svg/revision/latest/scale-to-width-down/250?cb=20260201140906"
+        "mr. bean 24/7" to "https://static.wikia.nocookie.net/logopedia/images/7/78/Mr._Bean_%28animated_series%2C_stacked%29.svg/revision/latest/scale-to-width-down/250?cb=20260201140906",
+        "hbo xtreme" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/HBO_Xtreme.svg/3840px-HBO_Xtreme.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
+        "hbo xtreme sd" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/HBO_Xtreme.svg/3840px-HBO_Xtreme.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
+        "warner channel" to "https://static.wikia.nocookie.net/logopedia/images/7/7e/Warner_%282018%29.png/revision/latest?cb=20190208204234&path-prefix=es",
+        "nickelodeon hd" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Nickelodeon_2023_logo.svg/1280px-Nickelodeon_2023_logo.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail"
     )
 
     private fun channelLogoUrl(channel: Channel): String =
