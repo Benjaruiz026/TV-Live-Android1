@@ -130,9 +130,10 @@ class MainActivity : Activity() {
         root.addView(pageContent, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v.width > 0 && v.height > 0) {
-                val density = resources.displayMetrics.density
-                val designWidthPx = 1280f * density
-                val designHeightPx = 720f * density
+                // Todas las coordenadas de esta interfaz están definidas en píxeles
+                // de un lienzo 1280x720; no volver a multiplicarlas por density.
+                val designWidthPx = 1280f
+                val designHeightPx = 720f
                 val scale = minOf(v.width / designWidthPx, v.height / designHeightPx)
                 pageContent.scaleX = scale
                 pageContent.scaleY = scale
@@ -409,6 +410,8 @@ class MainActivity : Activity() {
         fullscreen = true
         previewFrame.removeView(playerView)
         root.addView(playerView, 0, FrameLayout.LayoutParams(-1, -1))
+        fullOverlay.elevation = 40f
+        fullOverlay.bringToFront()
         pageContent.visibility = View.GONE
         noSignalFull.visibility = if (signalActive) View.VISIBLE else View.GONE
         noSignalPreview.visibility = View.GONE
@@ -486,7 +489,7 @@ class MainActivity : Activity() {
         if (signalActive) noSignalFull.bringToFront()
         updateOverlay()
         handler.removeCallbacks(hideControls)
-        if (player.isPlaying) handler.postDelayed(hideControls, 5000)
+        if (player.isPlaying) handler.postDelayed(hideControls, 10000)
     }
 
     private fun updateOverlay() {
