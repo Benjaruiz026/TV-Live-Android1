@@ -629,7 +629,7 @@ class MainActivity : Activity() {
                     when (json.optString("status")) {
                         "ok" -> { pairCode = json.optString("code"); pairUrl = json.optString("url"); pairQrView?.setImageBitmap(qrBitmap(pairUrl)); pinView.text = "Código: ${json.optString("pin", pairCode)}"; handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000) }
                         "waiting" -> {
-                            pinView.text = "Código: ${json.optString("pin", "")}".takeIf { it != "Código: " } ?: "Esperando que ingreses la lista desde tu celular..."
+                            // El PIN debe permanecer visible mientras el teléfono guarda la M3U.
                             handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000)
                         }
                         "ready" -> {
@@ -647,7 +647,14 @@ class MainActivity : Activity() {
                         else -> { pinView.text = "No se pudo conectar. Puedes introducir la URL manualmente." }
                     }
                 }
-            } catch (_: Exception) { handler.post { pinView.text = "Conexión no disponible. Usa la opción manual." } }
+            } catch (_: Exception) {
+                handler.post {
+                    if (pairActive) {
+                        if (action == "create") pinView.text = "No se pudo conectar. Reintentando..."
+                        handler.postDelayed({ if (pairActive) requestPair(if (action == "create") "create" else "poll", pinView) }, 3000)
+                    }
+                }
+            }
         }
     }
 
