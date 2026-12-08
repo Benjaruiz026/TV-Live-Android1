@@ -58,6 +58,8 @@ class MainActivity : Activity() {
     private lateinit var noSignalPreview: FrameLayout
     private lateinit var fullControls: LinearLayout
     private lateinit var fullTitle: TextView
+    private lateinit var fullClock: TextView
+    private val playerFocusControls = mutableListOf<View>()
     private lateinit var pauseButton: TextView
     private lateinit var liveButton: TextView
     private var controlsVisible = false
@@ -497,28 +499,60 @@ class MainActivity : Activity() {
         noSignalFull.visibility = if (signalActive) View.VISIBLE else View.GONE
         noSignalPreview.visibility = View.GONE
         fullOverlay.removeAllViews()
+        playerFocusControls.clear()
         fullOverlay.orientation = LinearLayout.VERTICAL
-        fullOverlay.setPadding(24, 18, 24, 24)
-        val top = label("${channels.getOrNull(playing)?.name ?: "TV Live"}     |     EN VIVO                         ${nowText()}", 20, Color.WHITE, true).apply { gravity = Gravity.CENTER }
-        fullOverlay.addView(top, LinearLayout.LayoutParams(-1, 70))
-        val spacer = Space(this)
-        fullOverlay.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
-        fullControls = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
-        val back = playerControl("‹  VOLVER").apply { setOnClickListener { leaveFullscreen() } }
-        pauseButton = playerControl(if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR").apply { setOnClickListener { togglePlayback(); showControls() } }
-        val audioButton = playerControl("♫  AUDIO").apply { setOnClickListener { showAudioSettings() } }
-        liveButton = playerControl("●  VOLVER A EN VIVO").apply { visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0L; player.seekToDefaultPosition(); player.play(); showControls() } }
-        listOf(back, pauseButton, audioButton, liveButton).forEach { control ->
-            val params = LinearLayout.LayoutParams(210, 76)
-            params.setMargins(10, 0, 10, 0)
-            fullControls.addView(control, params)
+        fullOverlay.setPadding(20, 18, 20, 18)
+        fullOverlay.setBackgroundColor(Color.TRANSPARENT)
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.rgb(12, 83, 145))
         }
-        fullOverlay.addView(fullControls, LinearLayout.LayoutParams(-1, 90))
+        val back = playerControl("‹ Volver").apply {
+            textSize = 19f
+            background = rounded(Color.rgb(105, 166, 218), 14)
+            setOnClickListener { leaveFullscreen() }
+        }
+        header.addView(back, LinearLayout.LayoutParams(182, 70).apply { setMargins(0, 0, 28, 0) })
+        val audioButton = playerControl("文  A").apply {
+            textSize = 22f
+            setTextColor(Color.BLACK)
+            background = rounded(Color.TRANSPARENT, 8)
+            setOnClickListener { showAudioSettings() }
+        }
+        header.addView(audioButton, LinearLayout.LayoutParams(92, 70))
+        fullTitle = label("", 24, Color.WHITE, false).apply { gravity = Gravity.CENTER }
+        header.addView(fullTitle, LinearLayout.LayoutParams(0, 70, 1f))
+        fullClock = label(nowText(), 22, Color.WHITE, false).apply { gravity = Gravity.CENTER }
+        header.addView(fullClock, LinearLayout.LayoutParams(110, 70))
+        fullOverlay.addView(header, LinearLayout.LayoutParams(-1, 82))
+
+        fullOverlay.addView(Space(this), LinearLayout.LayoutParams(1, 0, 1f))
+        fullControls = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.VERTICAL }
+        pauseButton = TextView(this).apply {
+            text = if (player.isPlaying) "Ⅱ" else "▶"
+            textSize = 28f
+            setTextColor(Color.rgb(35, 42, 48))
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isFocusableInTouchMode = true
+            background = rounded(Color.WHITE, 16)
+            elevation = 8f
+            setOnClickListener { togglePlayback(); showControls() }
+        }
+        fullControls.addView(pauseButton, LinearLayout.LayoutParams(180, 82))
+        liveButton = playerControl("↻  VOLVER AL EN VIVO").apply {
+            textSize = 18f
+            visibility = if (pausedAt > 0L) View.VISIBLE else View.GONE
+            background = rounded(Color.rgb(20, 83, 145), 14)
+            setOnClickListener { pausedAt = 0L; player.seekToDefaultPosition(); player.play(); showControls() }
+        }
+        fullControls.addView(liveButton, LinearLayout.LayoutParams(250, 64).apply { topMargin = 14 })
+        fullOverlay.addView(fullControls, LinearLayout.LayoutParams(-1, 170))
+        playerFocusControls.addAll(listOf(back, pauseButton, audioButton, liveButton))
+        playerFocusControls.forEachIndexed { index, control -> control.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = index } }
         controlChoice = 1
-        back.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 0 }
-        pauseButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 1 }
-        audioButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 2 }
-        liveButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 3 }
         val delay = label("", 15, Color.WHITE, false).apply { gravity = Gravity.CENTER }
         fullOverlay.addView(delay, LinearLayout.LayoutParams(-1, 42))
         fullOverlay.tag = delay
@@ -552,7 +586,7 @@ class MainActivity : Activity() {
     }
 
     private fun focusControl() {
-        if (controlChoice in 0 until fullControls.childCount) fullControls.getChildAt(controlChoice).requestFocus()
+        playerFocusControls.getOrNull(controlChoice)?.takeIf { it.visibility == View.VISIBLE }?.requestFocus()
     }
 
     private fun showAudioSettings() {
@@ -621,11 +655,10 @@ class MainActivity : Activity() {
 
     private fun updateOverlay() {
         if (!fullscreen || !::fullOverlay.isInitialized) return
-        fullTitle = fullOverlay.getChildAt(0) as TextView
-        fullTitle.text = "${channels.getOrNull(playing)?.name ?: "TV Live"}     |     ${if (signalActive) "SIN SEÑAL" else if (player.isPlaying) "EN VIVO" else "PAUSADO"}                         ${nowText()}"
-        fullTitle.gravity = Gravity.CENTER
-        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR"
-        if (::liveButton.isInitialized) liveButton.visibility = if (pausedAt > 0) View.VISIBLE else View.GONE
+        if (::fullTitle.isInitialized) fullTitle.text = "${channels.getOrNull(playing)?.name ?: "TV Live"} | ${if (signalActive) "SIN SEÑAL" else if (player.isPlaying) "EN VIVO" else "PAUSADO"}"
+        if (::fullClock.isInitialized) fullClock.text = nowText()
+        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Ⅱ" else "▶"
+        if (::liveButton.isInitialized) liveButton.visibility = if (pausedAt > 0L) View.VISIBLE else View.GONE
         val delay = fullOverlay.tag as? TextView
         if (delay != null) delay.text = if (pausedAt > 0) "Desde la primera pausa: ${((System.currentTimeMillis()-pausedAt)/60000)}:${(((System.currentTimeMillis()-pausedAt)/1000)%60).toString().padStart(2,'0')}" else ""
     }
