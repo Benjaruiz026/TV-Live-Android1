@@ -191,7 +191,7 @@ class MainActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         moving.addView(logo, FrameLayout.LayoutParams(logoW, logoH).apply { leftMargin = logoLeft })
-        val text = label("SIN SEÑAL", if (preview) 11, Color.WHITE, true).apply {
+        val text = label("SIN SEÑAL", if (preview) 11 else 18, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
         }
         moving.addView(text, FrameLayout.LayoutParams(groupW, if (preview) 25 else 42).apply {
