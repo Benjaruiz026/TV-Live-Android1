@@ -187,7 +187,7 @@ class MainActivity : Activity() {
         val profile = prefs.getString("display_profile", "1280x720")
         val targetAspect = when (profile) {
             "720x480" -> 720f / 480f
-            "1920x780" -> 1920f / 780f
+            "1920x1080" -> 1920f / 1080f
             else -> designWidth / designHeight
         }
         if (profile != "1280x720") {
@@ -678,12 +678,12 @@ class MainActivity : Activity() {
         panel.addView(subtitles)
 
         panel.addView(label("Formato de interfaz", 16, Color.LTGRAY, true))
-        val modes = arrayOf("1280×720 (Predeterminado)", "720×480 (CRT)", "1920×780 (Panorámico)")
+        val modes = arrayOf("1280×720 (Predeterminado)", "720×480 (CRT)", "1920×1080 (Full HD)")
         val modeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
             setSelection(when (prefs.getString("display_profile", "1280x720")) {
                 "720x480" -> 1
-                "1920x780" -> 2
+                "1920x1080" -> 2
                 else -> 0
             })
         }
@@ -713,7 +713,7 @@ class MainActivity : Activity() {
                     .putBoolean("subtitles_enabled", enabled)
                     .putString("display_profile", when (modeSpinner.selectedItemPosition) {
                         1 -> "720x480"
-                        2 -> "1920x780"
+                        2 -> "1920x1080"
                         else -> "1280x720"
                     })
                     .apply()
