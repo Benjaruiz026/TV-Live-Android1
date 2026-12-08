@@ -719,5 +719,26 @@ class MainActivity : Activity() {
         Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).also { b -> for (x in 0 until 300) for (y in 0 until 300) b.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE) }
     } catch (_: Exception) { null }
 
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); stopBounce(); player.release(); io.shutdownNow(); super.onDestroy() }
+    // Detener el audio inmediatamente cuando la actividad deja de estar visible.
+    // onStop cubre la salida de la app y el cambio a otra aplicación en Android TV.
+    override fun onStop() {
+        if (::player.isInitialized) {
+            player.playWhenReady = false
+            player.pause()
+            player.stop()
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        stopBounce()
+        if (::player.isInitialized) {
+            player.playWhenReady = false
+            player.stop()
+            player.release()
+        }
+        io.shutdownNow()
+        super.onDestroy()
+    }
 }
