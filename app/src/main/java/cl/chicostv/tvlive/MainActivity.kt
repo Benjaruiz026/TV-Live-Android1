@@ -628,8 +628,22 @@ class MainActivity : Activity() {
                 handler.post {
                     when (json.optString("status")) {
                         "ok" -> { pairCode = json.optString("code"); pairUrl = json.optString("url"); pairQrView?.setImageBitmap(qrBitmap(pairUrl)); pinView.text = "Código: ${json.optString("pin", pairCode)}"; handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000) }
-                        "ready" -> { val u = json.optString("url"); if (u.startsWith("http")) { pairDialog?.dismiss(); pairActive = false; loadPlaylist(u) } }
+                        "waiting" -> {
+                            pinView.text = "Código: ${json.optString("pin", "")}".takeIf { it != "Código: " } ?: "Esperando que ingreses la lista desde tu celular..."
+                            handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000)
+                        }
+                        "ready" -> {
+                            val u = json.optString("url")
+                            if (u.startsWith("http")) {
+                                pairDialog?.dismiss()
+                                pairActive = false
+                                loadPlaylist(u)
+                            } else {
+                                pinView.text = "La vinculación no devolvió una URL válida."
+                            }
+                        }
                         "expired" -> { pairCode = ""; requestPair("create", pinView) }
+                        "invalid" -> { pinView.text = "Código de vinculación no válido. Generando otro..."; pairCode = ""; handler.postDelayed({ if (pairActive) requestPair("create", pinView) }, 1000) }
                         else -> { pinView.text = "No se pudo conectar. Puedes introducir la URL manualmente." }
                     }
                 }
