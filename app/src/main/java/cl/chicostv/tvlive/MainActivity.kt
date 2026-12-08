@@ -358,6 +358,20 @@ class MainActivity : Activity() {
 
     private fun normalize(s: String): String = java.text.Normalizer.normalize(s.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD).replace("\\p{Mn}+".toRegex(), "").replace(Regex("\\s+"), " ")
 
+    // Logos oficiales tomados de los metadatos tvg-logo de TVNUEVO8.m3u.
+    // Se fuerzan solo estos seis canales; el resto conserva sus logos actuales.
+    private val preferredChannelLogos = mapOf(
+        "ntv" to "https://cdn.m3u.cl/logo/45_NTV.png",
+        "nick jr" to "https://images.pluto.tv/channels/5f121460b73ac6000719fbaf/colorLogoPNG_1748348856602.png",
+        "nickelodeon teen" to "https://images.pluto.tv/channels/60f5fabf0721880007cd50e3/colorLogoPNG_1767888207915.png",
+        "bob esponja 24/7" to "https://images.pluto.tv/channels/6254598f5083f800076d8563/colorLogoPNG_1781042617821.png",
+        "icarly 24/7" to "https://images.pluto.tv/channels/620ff0a01f9e8700076c6f9d/logo.png?w=380&h=110&trim=auto&trim-sd=10&trim-md=0&fit=clip&fm=png",
+        "mr. bean 24/7" to "https://d2yv6y0n3qsl5c.cloudfront.net/MBEANP/MrBeanLiveAction_400x200.png"
+    )
+
+    private fun channelLogoUrl(channel: Channel): String =
+        preferredChannelLogos[normalize(channel.name)] ?: channel.logo
+
     private fun logoResource(channel: Channel): Int {
         // logos.json se procesa una sola vez; drawGuide() puede ejecutarse muchas veces.
         val map = logoResourceMap ?: run {
@@ -425,10 +439,10 @@ class MainActivity : Activity() {
             guideRows.addView(rowBg, FrameLayout.LayoutParams(1280, 47).apply { topMargin = y })
             guideRows.addView(label("${i + 1}", 15, Color.WHITE, false), FrameLayout.LayoutParams(48, 46).apply { leftMargin = 12; topMargin = y })
             val logo = ImageView(this).apply {
-                setImageResource(logoResource(c)); scaleType = ImageView.ScaleType.FIT_CENTER; tag = c.logo
+                setImageResource(logoResource(c)); scaleType = ImageView.ScaleType.FIT_CENTER; tag = channelLogoUrl(c)
             }
             guideRows.addView(logo, FrameLayout.LayoutParams(54, 38).apply { leftMargin = 62; topMargin = y + 4 })
-            loadChannelLogo(logo, c.logo)
+            loadChannelLogo(logo, channelLogoUrl(c))
             val prefix = if (i == playing) "> " else ""
             guideRows.addView(label(prefix + c.name, 15, Color.WHITE, i == selected), FrameLayout.LayoutParams(230, 46).apply { leftMargin = 124; topMargin = y })
 
