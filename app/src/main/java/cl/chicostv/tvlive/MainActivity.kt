@@ -379,9 +379,11 @@ class MainActivity : Activity() {
     }
 
     private fun showZapOverlay() {
-        if (!::zapOverlay.isInitialized || playing !in channels.indices) return
-        val channel = channels[playing]
-        zapOverlayText.text = "${playing + 1}  ·  ${channel.name}\nCAMBIANDO CANAL"
+        if (!::zapOverlay.isInitialized) return
+        val channelIndex = if (fullscreen) playing else selected
+        if (channelIndex !in channels.indices) return
+        val channel = channels[channelIndex]
+        zapOverlayText.text = "${channelIndex + 1}  ·  ${channel.name}\nCAMBIANDO CANAL"
         zapOverlay.visibility = View.VISIBLE
         zapOverlay.bringToFront()
         if (fullscreen && controlsVisible) fullOverlay.bringToFront()
