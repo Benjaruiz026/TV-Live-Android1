@@ -134,27 +134,7 @@ class MainActivity : Activity() {
         pageContent.pivotY = 0f
         root.addView(pageContent, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            if (v.width > 0 && v.height > 0) {
-                // Todas las coordenadas de esta interfaz están definidas en píxeles
-                // de un lienzo 1280x720; no volver a multiplicarlas por density.
-                val designWidthPx = 1280f
-                val designHeightPx = 720f
-                val crtProfile = prefs.getString("display_profile", "1280x720") == "720x480"
-                if (crtProfile) {
-                    // Perfil 720x480: adapta el lienzo a la proporción 3:2 de este modo.
-                    pageContent.scaleX = v.width / designWidthPx
-                    pageContent.scaleY = v.height / designHeightPx
-                    pageContent.translationX = 0f
-                    pageContent.translationY = 0f
-                } else {
-                    // Predeterminado 1280x720: conserva la proporción 16:9.
-                    val scale = minOf(v.width / designWidthPx, v.height / designHeightPx)
-                    pageContent.scaleX = scale
-                    pageContent.scaleY = scale
-                    pageContent.translationX = (v.width - designWidthPx * scale) / 2f
-                    pageContent.translationY = (v.height - designHeightPx * scale) / 2f
-                }
-            }
+            applyDisplayProfile(v.width, v.height)
         }
         pageContent.layoutParams = FrameLayout.LayoutParams(1280, 720).apply { gravity = Gravity.TOP or Gravity.LEFT }
 
@@ -198,6 +178,28 @@ class MainActivity : Activity() {
         root.addView(noSignalFull, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         root.requestFocus()
+    }
+
+    private fun applyDisplayProfile(width: Int, height: Int) {
+        if (width <= 0 || height <= 0 || !::pageContent.isInitialized) return
+        val designWidth = 1280f
+        val designHeight = 720f
+        val crt = prefs.getString("display_profile", "1280x720") == "720x480"
+        if (crt) {
+            // Mantiene la proporción 720:480 (3:2) dentro de la pantalla disponible.
+            val profileWidth = designWidth * (720f / 480f) / (designWidth / designHeight)
+            val scale = minOf(width / profileWidth, height / designHeight)
+            pageContent.scaleX = scale * (profileWidth / designWidth)
+            pageContent.scaleY = scale
+            pageContent.translationX = (width - profileWidth * scale) / 2f
+            pageContent.translationY = (height - designHeight * scale) / 2f
+        } else {
+            val scale = minOf(width / designWidth, height / designHeight)
+            pageContent.scaleX = scale
+            pageContent.scaleY = scale
+            pageContent.translationX = (width - designWidth * scale) / 2f
+            pageContent.translationY = (height - designHeight * scale) / 2f
+        }
     }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean): TextView = TextView(this).apply {
@@ -705,8 +707,7 @@ class MainActivity : Activity() {
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
                     .build()
-                root.requestLayout()
-                pageContent.requestLayout()
+                root.post { applyDisplayProfile(root.width, root.height) }
                 Toast.makeText(this, "Ajustes guardados", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
