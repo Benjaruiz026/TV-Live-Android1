@@ -358,15 +358,15 @@ class MainActivity : Activity() {
 
     private fun normalize(s: String): String = java.text.Normalizer.normalize(s.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD).replace("\\p{Mn}+".toRegex(), "").replace(Regex("\\s+"), " ")
 
-    // Logos oficiales tomados de los metadatos tvg-logo de TVNUEVO8.m3u.
-    // Se fuerzan solo estos seis canales; el resto conserva sus logos actuales.
+    // NTV usa el logo de la M3U; los otros cinco usan las imágenes indicadas por el usuario.
+    // Solo se fuerzan estos seis canales; los demás conservan sus logos actuales.
     private val preferredChannelLogos = mapOf(
         "ntv" to "https://cdn.m3u.cl/logo/45_NTV.png",
-        "nick jr" to "https://images.pluto.tv/channels/5f121460b73ac6000719fbaf/colorLogoPNG_1748348856602.png",
-        "nickelodeon teen" to "https://images.pluto.tv/channels/60f5fabf0721880007cd50e3/colorLogoPNG_1767888207915.png",
-        "bob esponja 24/7" to "https://images.pluto.tv/channels/6254598f5083f800076d8563/colorLogoPNG_1781042617821.png",
-        "icarly 24/7" to "https://images.pluto.tv/channels/620ff0a01f9e8700076c6f9d/logo.png?w=380&h=110&trim=auto&trim-sd=10&trim-md=0&fit=clip&fm=png",
-        "mr. bean 24/7" to "https://d2yv6y0n3qsl5c.cloudfront.net/MBEANP/MrBeanLiveAction_400x200.png"
+        "nick jr" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Nick_Jr._logo_2023_%28outline%29.svg/1280px-Nick_Jr._logo_2023_%28outline%29.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
+        "nickelodeon teen" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/55/TeenNick_logo_2023.svg/1920px-TeenNick_logo_2023.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail",
+        "bob esponja 24/7" to "https://static.wikia.nocookie.net/doblaje/images/3/39/Bob_Esponja_logo.png/revision/latest?cb=20210627192448&path-prefix=es",
+        "icarly 24/7" to "https://static.wikia.nocookie.net/samcat/images/6/63/Icarly-logo-2.png/revision/latest?cb=20130210003102&path-prefix=es",
+        "mr. bean 24/7" to "https://static.wikia.nocookie.net/logopedia/images/7/78/Mr._Bean_%28animated_series%2C_stacked%29.svg/revision/latest/scale-to-width-down/250?cb=20260201140906"
     )
 
     private fun channelLogoUrl(channel: Channel): String =
