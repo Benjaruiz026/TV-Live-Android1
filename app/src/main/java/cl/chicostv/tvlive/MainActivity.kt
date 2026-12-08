@@ -1,0 +1,592 @@
+package cl.chicostv.tvlive
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.*
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import android.util.Xml
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Executors
+
+private data class Channel(val name: String, val url: String, val epgId: String = "", val logo: String = "")
+private data class Program(val start: Long, val stop: Long, val title: String, val desc: String = "")
+
+class MainActivity : Activity() {
+    private val navy = Color.rgb(20, 43, 86)
+    private val bg = Color.rgb(21, 29, 36)
+    private val blue = Color.rgb(40, 86, 111)
+    private val accent = Color.rgb(37, 133, 220)
+    private val io = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var player: ExoPlayer
+    private lateinit var playerView: PlayerView
+    private lateinit var guideRows: FrameLayout
+    private lateinit var status: TextView
+    private lateinit var channelTitle: TextView
+    private lateinit var clock: TextView
+    private val guideTimeLabels = mutableListOf<TextView>()
+    private lateinit var previewFrame: FrameLayout
+    private lateinit var fullOverlay: LinearLayout
+    private lateinit var noSignalFull: FrameLayout
+    private lateinit var noSignalPreview: FrameLayout
+    private lateinit var fullControls: LinearLayout
+    private lateinit var fullTitle: TextView
+    private lateinit var pauseButton: Button
+    private lateinit var liveButton: Button
+    private var controlsVisible = false
+    private var controlChoice = 1
+    private var pausedAt = 0L
+    private var bufferingSince = 0L
+    private var bounceX = 0f
+    private var bounceY = 0f
+    private var bounceDx = 5f
+    private var bounceDy = 4f
+    private var bounceRunnable: Runnable? = null
+    private var signalActive = false
+    private lateinit var root: FrameLayout
+    private lateinit var pageContent: FrameLayout
+    private lateinit var prefs: android.content.SharedPreferences
+    private var channels = mutableListOf<Channel>()
+    private var programs = mutableMapOf<String, MutableList<Program>>()
+    private var selected = 0
+    private var playing = -1
+    private var fullscreen = false
+    private var pairCode = ""
+    private var pairUrl = ""
+    private var pairActive = false
+    private var pairDialog: AlertDialog? = null
+    private var pairQrView: ImageView? = null
+    private val tick = object : Runnable { override fun run() { clock.text = nowText() + "   |   Canales"; if (fullscreen) updateOverlay(); if (playing >= 0 && player.playbackState == Player.STATE_BUFFERING && bufferingSince > 0 && System.currentTimeMillis() - bufferingSince > 15000) showNoSignal(); handler.postDelayed(this, 1000) } }
+    private val hideControls = Runnable { if (fullscreen && player.isPlaying) { fullOverlay.visibility = View.GONE; controlsVisible = false } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        prefs = getSharedPreferences("tv_live", MODE_PRIVATE)
+        player = ExoPlayer.Builder(this).build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> { bufferingSince = System.currentTimeMillis(); if (playing >= 0) status.text = "Cargando señal..." }
+                    Player.STATE_READY -> { bufferingSince = 0L; clearNoSignal(); if (playing >= 0) status.text = "EN VIVO" }
+                    Player.STATE_IDLE -> if (player.playerError != null) showNoSignal()
+                }
+                if (fullscreen && controlsVisible) updateOverlay()
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { showNoSignal() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (fullscreen && controlsVisible) updateOverlay() }
+        })
+        buildInterface()
+        handler.post(tick)
+        val saved = prefs.getString("playlist_url", null)
+        if (!saved.isNullOrBlank()) loadPlaylist(saved) else beginPairing()
+    }
+
+    private fun buildInterface() {
+        root = FrameLayout(this).apply { setBackgroundColor(bg); isFocusableInTouchMode = true }
+        // Roku's PlayerScene is authored at 1280x720. Keep those exact coordinates
+        // and scale the whole guide uniformly for the TiVo's output resolution.
+        pageContent = FrameLayout(this).apply { setBackgroundColor(bg) }
+        root.addView(pageContent, FrameLayout.LayoutParams(1280, 720))
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width > 0 && v.height > 0) {
+                val scale = minOf(v.width / 1280f, v.height / 720f)
+                pageContent.scaleX = scale
+                pageContent.scaleY = scale
+                pageContent.translationX = (v.width - 1280f) / 2f
+                pageContent.translationY = (v.height - 720f) / 2f
+            }
+        }
+
+        previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        playerView = PlayerView(this).apply {
+            player = this@MainActivity.player
+            useController = false
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShutterBackgroundColor(Color.BLACK)
+        }
+        previewFrame.addView(playerView, FrameLayout.LayoutParams(400, 225))
+        noSignalPreview = createSignalLayer(400, 225, preview = true)
+        previewFrame.addView(noSignalPreview, FrameLayout.LayoutParams(400, 225))
+        pageContent.addView(previewFrame, FrameLayout.LayoutParams(400, 225).apply { leftMargin = 20; topMargin = 15 })
+
+        channelTitle = label("TV Live", 26, Color.WHITE, true)
+        pageContent.addView(channelTitle, FrameLayout.LayoutParams(810, 50).apply { leftMargin = 445; topMargin = 25 })
+        status = label("Pulsa MENU para agregar una lista M3U.", 17, Color.LTGRAY, false).apply { maxLines = 4 }
+        pageContent.addView(status, FrameLayout.LayoutParams(810, 110).apply { leftMargin = 445; topMargin = 85 })
+
+        val header = View(this).apply { setBackgroundColor(Color.rgb(53, 70, 80)) }
+        pageContent.addView(header, FrameLayout.LayoutParams(1280, 42).apply { topMargin = 250 })
+        clock = label(nowText() + "   |   Canales", 16, Color.WHITE, false)
+        pageContent.addView(clock, FrameLayout.LayoutParams(345, 42).apply { leftMargin = 12; topMargin = 250 })
+        repeat(4) { index ->
+            val timeLabel = label("", 15, Color.WHITE, false)
+            pageContent.addView(timeLabel, FrameLayout.LayoutParams(225, 42).apply { leftMargin = 360 + index * 230; topMargin = 250 })
+            guideTimeLabels.add(timeLabel)
+        }
+        guideRows = FrameLayout(this)
+        pageContent.addView(guideRows, FrameLayout.LayoutParams(1280, 680))
+        val hint = label("OK: reproducir / pantalla completa     ↑ ↓: canales     *: configurar lista y EPG", 14, Color.LTGRAY, false)
+        pageContent.addView(hint, FrameLayout.LayoutParams(1240, 35).apply { leftMargin = 20; topMargin = 681 })
+
+        fullOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setBackgroundColor(0x99081020.toInt()); visibility = View.GONE; isFocusable = true
+        }
+        root.addView(fullOverlay, FrameLayout.LayoutParams(-1, -1))
+        noSignalFull = createSignalLayer(1280, 720, preview = false).apply { visibility = View.GONE }
+        root.addView(noSignalFull, FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+        root.requestFocus()
+    }
+
+    private fun label(text: String, size: Int, color: Int, bold: Boolean): TextView = TextView(this).apply {
+        this.text = text; textSize = size.toFloat(); setTextColor(color); gravity = Gravity.CENTER_VERTICAL
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setPadding(6, 2, 6, 2)
+    }
+    private fun solid(color: Int) = GradientDrawable().apply { setColor(color) }
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() }
+
+    // Reproduce exactamente la composición de PlayerScene.xml de Roku Beta 12.
+    private fun createSignalLayer(width: Int, height: Int, preview: Boolean): FrameLayout {
+        val layer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        val moving = FrameLayout(this)
+        val logoW = if (preview) 58 else 182
+        val logoH = if (preview) 35 else 110
+        val groupW = if (preview) 140 else 240
+        val groupH = if (preview) 60 else 152
+        val logoLeft = if (preview) 41 else 29
+        val logo = ImageView(this).apply {
+            setImageResource(resources.getIdentifier("tv_live_bounce_logo", "drawable", packageName))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        moving.addView(logo, FrameLayout.LayoutParams(logoW, logoH).apply { leftMargin = logoLeft })
+        val text = label("SIN SEÑAL", if (preview) 11, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+        }
+        moving.addView(text, FrameLayout.LayoutParams(groupW, if (preview) 25 else 42).apply {
+            topMargin = logoH
+        })
+        layer.addView(moving, FrameLayout.LayoutParams(groupW, groupH))
+        layer.tag = moving
+        return layer
+    }
+
+    private fun startBounce() {
+        stopBounce()
+        // Roku inicia el grupo en [10,10] y usa velocidades distintas en preview/fullscreen.
+        bounceX = 10f
+        bounceY = 10f
+        bounceDx = if (fullscreen) 5f else 2f
+        bounceDy = if (fullscreen) 4f else 1.5f
+        val runner = object : Runnable {
+            override fun run() {
+                if (!signalActive) return
+                val layer = if (fullscreen) noSignalFull else noSignalPreview
+                val moving = layer.tag as? View ?: return
+                // Límites idénticos a bounceStep() de Roku PlayerScene.brs.
+                val maxX = if (fullscreen) 1040f else 260f
+                val maxY = if (fullscreen) 610f else 190f
+                bounceX += bounceDx
+                bounceY += bounceDy
+                if (bounceX >= maxX) { bounceX = maxX; bounceDx = -kotlin.math.abs(bounceDx) }
+                else if (bounceX <= 0f) { bounceX = 0f; bounceDx = kotlin.math.abs(bounceDx) }
+                if (bounceY >= maxY) { bounceY = maxY; bounceDy = -kotlin.math.abs(bounceDy) }
+                else if (bounceY <= 0f) { bounceY = 0f; bounceDy = kotlin.math.abs(bounceDy) }
+                moving.translationX = bounceX
+                moving.translationY = bounceY
+                handler.postDelayed(this, 50)
+            }
+        }
+        bounceRunnable = runner
+        handler.post(runner)
+    }
+
+    private fun stopBounce() {
+        bounceRunnable?.let { handler.removeCallbacks(it) }
+        bounceRunnable = null
+    }
+
+    private fun showNoSignal() {
+        if (playing < 0) return
+        signalActive = true
+        status.text = "SIN SEÑAL"
+        if (fullscreen) {
+            noSignalFull.visibility = View.VISIBLE
+            noSignalPreview.visibility = View.GONE
+        } else {
+            noSignalPreview.visibility = View.VISIBLE
+            noSignalFull.visibility = View.GONE
+        }
+        startBounce()
+    }
+
+    private fun clearNoSignal() {
+        signalActive = false
+        stopBounce()
+        if (::noSignalFull.isInitialized) noSignalFull.visibility = View.GONE
+        if (::noSignalPreview.isInitialized) noSignalPreview.visibility = View.GONE
+    }
+
+    private fun nowText(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+    private fun loadPlaylist(url: String) {
+        status.text = "Cargando lista..."
+        io.execute {
+            try {
+                val text = URL(url).openConnection().apply { connectTimeout = 15000; readTimeout = 20000 }.getInputStream().bufferedReader().use { it.readText() }
+                if (!text.contains("#EXTM3U")) throw Exception("La respuesta no es una lista M3U")
+                val parsed = mutableListOf<Channel>()
+                if (text.contains("#EXT-X-")) {
+                    parsed.add(Channel("Canal en vivo", url))
+                }
+                var name = ""; var id = ""; var logo = ""
+                if (parsed.isEmpty()) text.lineSequence().forEach { raw ->
+                    val line = raw.trim()
+                    if (line.startsWith("#EXTINF:")) {
+                        name = line.substringAfterLast(',').trim().ifBlank { "Canal" }
+                        id = Regex("tvg-id=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1) ?: ""
+                        logo = Regex("tvg-logo=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1) ?: ""
+                    } else if (line.startsWith("http://") || line.startsWith("https://")) {
+                        val key = normalize(name)
+                        if (name.isNotBlank() && key !in setOf("tnt sports", "tnt sports premium sd")) parsed.add(Channel(name, line, id, logo))
+                        name = ""; id = ""; logo = ""
+                    }
+                }
+                handler.post {
+                    channels = parsed; selected = 0; playing = -1
+                    if (channels.isEmpty()) status.text = "No se encontraron canales compatibles." else status.text = "Selecciona un canal con OK."
+                    drawGuide()
+                    prefs.edit().putString("playlist_url", url).apply()
+                    prefs.getString("epg_url", null)?.let { loadEpg(it) }
+                }
+            } catch (e: Exception) { handler.post { status.text = "Error al cargar la lista: ${e.message}" } }
+        }
+    }
+
+    private fun normalize(s: String): String = java.text.Normalizer.normalize(s.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD).replace("\\p{Mn}+".toRegex(), "").replace(Regex("\\s+"), " ")
+
+    private fun logoResource(channel: Channel): Int {
+        val rawMap = assets.open("logos.json").bufferedReader().use { JSONObject(it.readText()) }
+        val map = JSONObject()
+        rawMap.keys().forEach { k -> map.put(normalize(k), rawMap.getString(k)) }
+        val key = normalize(channel.name)
+        val candidates = linkedSetOf(key)
+        if (key.endsWith(" cl")) candidates.add(key.removeSuffix(" cl").trim())
+        candidates.add(key.replace(" hd", "").trim())
+        candidates.add(key.replace(" televisión", " television"))
+        for (candidate in candidates) if (map.has(candidate)) return resources.getIdentifier(map.getString(candidate), "drawable", packageName)
+        return resources.getIdentifier("channel_default", "drawable", packageName)
+    }
+
+    private fun drawGuide() {
+        guideRows.removeAllViews()
+        val now = System.currentTimeMillis() / 1000L
+        val beginTime = now - (now % 1800L)
+        val endTime = beginTime + 7200L
+        clock.text = nowText() + "   |   Canales"
+        guideTimeLabels.forEachIndexed { index, view ->
+            view.text = if (index < 4) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date((beginTime + index * 1800L) * 1000L)) else ""
+        }
+        val first = (selected / 8) * 8
+        for (i in first until minOf(first + 8, channels.size)) {
+            val c = channels[i]
+            val y = 292 + (i - first) * 48
+            val rowBg = View(this).apply { setBackgroundColor(if (i == selected) Color.rgb(40, 86, 111) else Color.rgb(32, 40, 46)) }
+            guideRows.addView(rowBg, FrameLayout.LayoutParams(1280, 47).apply { topMargin = y })
+            guideRows.addView(label("${i + 1}", 15, Color.WHITE, false), FrameLayout.LayoutParams(48, 46).apply { leftMargin = 12; topMargin = y })
+            val logo = ImageView(this).apply {
+                setImageResource(logoResource(c)); scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            guideRows.addView(logo, FrameLayout.LayoutParams(54, 38).apply { leftMargin = 62; topMargin = y + 4 })
+            val prefix = if (i == playing) "> " else ""
+            guideRows.addView(label(prefix + c.name, 15, Color.WHITE, i == selected), FrameLayout.LayoutParams(230, 46).apply { leftMargin = 124; topMargin = y })
+
+            var found = false
+            programs[c.epgId]?.forEach { program ->
+                if (program.start < endTime && program.stop > beginTime && program.stop > program.start) {
+                    val a = maxOf(program.start, beginTime)
+                    val b = minOf(program.stop, endTime)
+                    val x = 360 + (((a - beginTime) * 920L) / 7200L).toInt()
+                    val w = (((b - a) * 920L) / 7200L).toInt()
+                    if (w > 4) {
+                        val cell = View(this).apply { setBackgroundColor(if (i == selected) Color.rgb(54, 92, 112) else Color.rgb(48, 58, 66)) }
+                        guideRows.addView(cell, FrameLayout.LayoutParams(w - 2, 45).apply { leftMargin = x; topMargin = y + 1 })
+                        guideRows.addView(label(program.title, 14, Color.WHITE, false), FrameLayout.LayoutParams((w - 4).coerceAtLeast(1), 45).apply { leftMargin = x + 4; topMargin = y })
+                        found = true
+                    }
+                }
+            }
+            if (!found) guideRows.addView(label("Sin datos", 14, Color.LTGRAY, false), FrameLayout.LayoutParams(900, 46).apply { leftMargin = 365; topMargin = y })
+        }
+        val markerX = 360 + (((now - beginTime) * 920L) / 7200L).toInt()
+        val marker = View(this).apply { setBackgroundColor(Color.rgb(104, 184, 234)) }
+        guideRows.addView(marker, FrameLayout.LayoutParams(2, 396).apply { leftMargin = markerX; topMargin = 280 })
+        if (playing in channels.indices) {
+            val current = currentProgram(channels[playing])
+            if (current != null && player.isPlaying) status.text = "${current.title}\n${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(current.start * 1000))} - ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(current.stop * 1000))}\n${current.desc}"
+        }
+    }
+
+    private fun playSelected() {
+        if (channels.isEmpty()) return
+        val c = channels[selected]
+        val item = MediaItem.fromUri(c.url)
+        clearNoSignal(); bufferingSince = System.currentTimeMillis()
+        player.setMediaItem(item); player.prepare(); player.playWhenReady = true
+        playing = selected; channelTitle.text = c.name; status.text = currentProgram(c)?.title ?: "Sin datos"
+        drawGuide()
+    }
+
+    private fun enterFullscreen() {
+        if (fullscreen || playing < 0) return
+        fullscreen = true
+        previewFrame.removeView(playerView)
+        root.addView(playerView, 0, FrameLayout.LayoutParams(-1, -1))
+        pageContent.visibility = View.GONE
+        noSignalFull.visibility = if (signalActive) View.VISIBLE else View.GONE
+        noSignalPreview.visibility = View.GONE
+        fullOverlay.removeAllViews()
+        fullOverlay.orientation = LinearLayout.VERTICAL
+        fullOverlay.setPadding(24, 18, 24, 24)
+        val top = label("${channels.getOrNull(playing)?.name ?: "TV Live"}     |     EN VIVO                         ${nowText()}", 20, Color.WHITE, true)
+        fullOverlay.addView(top, LinearLayout.LayoutParams(-1, 70))
+        val spacer = Space(this)
+        fullOverlay.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+        fullControls = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+        val back = Button(this).apply { text = "Volver"; isFocusable = true; setOnClickListener { leaveFullscreen() } }
+        pauseButton = Button(this).apply { text = if (player.isPlaying) "Pausar" else "Reproducir"; isFocusable = true; setOnClickListener { togglePlayback(); showControls() } }
+        liveButton = Button(this).apply { text = "Volver al en vivo"; isFocusable = true; visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } }
+        fullControls.addView(back); fullControls.addView(pauseButton); fullControls.addView(liveButton)
+        fullOverlay.addView(fullControls, LinearLayout.LayoutParams(-1, 90))
+        controlChoice = 1
+        back.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 0 }
+        pauseButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 1 }
+        liveButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 2 }
+        val delay = label("", 15, Color.WHITE, false).apply { gravity = Gravity.CENTER }
+        fullOverlay.addView(delay, LinearLayout.LayoutParams(-1, 42))
+        fullOverlay.tag = delay
+        if (signalActive) noSignalFull.bringToFront()
+        showControls()
+        pauseButton.requestFocus()
+        if (signalActive) noSignalFull.bringToFront()
+    }
+
+    private fun focusControl() {
+        when (controlChoice) { 0 -> fullControls.getChildAt(0).requestFocus(); 1 -> fullControls.getChildAt(1).requestFocus(); 2 -> if (fullControls.childCount > 2) fullControls.getChildAt(2).requestFocus() }
+    }
+
+    private fun togglePlayback() {
+        if (player.isPlaying) { if (pausedAt == 0L) pausedAt = System.currentTimeMillis(); player.pause() }
+        else { player.play(); if (pausedAt == 0L) pausedAt = System.currentTimeMillis() }
+        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Pausar" else "Reproducir"
+        updateOverlay()
+    }
+
+    private fun showControls() {
+        if (!fullscreen) return
+        controlsVisible = true
+        fullOverlay.visibility = View.VISIBLE
+        fullOverlay.bringToFront()
+        if (signalActive) noSignalFull.bringToFront()
+        updateOverlay()
+        handler.removeCallbacks(hideControls)
+        if (player.isPlaying) handler.postDelayed(hideControls, 5000)
+    }
+
+    private fun updateOverlay() {
+        if (!fullscreen || !::fullOverlay.isInitialized) return
+        fullTitle = fullOverlay.getChildAt(0) as TextView
+        fullTitle.text = "${channels.getOrNull(playing)?.name ?: "TV Live"}     |     ${if (signalActive) "SIN SEÑAL" else if (player.isPlaying) "EN VIVO" else "PAUSADO"}                         ${nowText()}"
+        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Pausar" else "Reproducir"
+        if (::liveButton.isInitialized) liveButton.visibility = if (pausedAt > 0) View.VISIBLE else View.GONE
+        val delay = fullOverlay.tag as? TextView
+        if (delay != null) delay.text = if (pausedAt > 0) "Desde la primera pausa: ${((System.currentTimeMillis()-pausedAt)/60000)}:${(((System.currentTimeMillis()-pausedAt)/1000)%60).toString().padStart(2,'0')}" else ""
+    }
+
+    private fun leaveFullscreen() {
+        handler.removeCallbacks(hideControls)
+        fullscreen = false; controlsVisible = false
+        fullOverlay.visibility = View.GONE
+        root.removeView(playerView)
+        previewFrame.addView(playerView, FrameLayout.LayoutParams(400, 225))
+        pageContent.visibility = View.VISIBLE
+        noSignalFull.visibility = View.GONE
+        noSignalPreview.visibility = if (signalActive) View.VISIBLE else View.GONE
+        if (signalActive) startBounce() else stopBounce()
+        root.requestFocus()
+    }
+
+    private fun epgUrlDialog() {
+        val input = EditText(this).apply { hint = "https://.../guide.xml"; setSingleLine(true); setText(prefs.getString("epg_url", "")) }
+        AlertDialog.Builder(this).setTitle("URL de guía EPG / XMLTV").setView(input).setPositiveButton("Guardar") { _, _ ->
+            val url = input.text.toString().trim()
+            if (url.startsWith("http://") || url.startsWith("https://")) { prefs.edit().putString("epg_url", url).apply(); loadEpg(url) }
+            else if (url.isBlank()) { prefs.edit().remove("epg_url").apply(); programs.clear(); drawGuide() }
+            else Toast.makeText(this, "URL no válida", Toast.LENGTH_LONG).show()
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun loadEpg(url: String) {
+        io.execute {
+            try {
+                val stream = URL(url).openConnection().apply { connectTimeout = 15000; readTimeout = 20000 }.getInputStream()
+                val parser = Xml.newPullParser(); parser.setInput(stream, "UTF-8")
+                val parsed = mutableMapOf<String, MutableList<Program>>()
+                var event = parser.eventType
+                var channelId = ""; var start = 0L; var stop = 0L; var title = ""; var desc = ""
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG) when (parser.name) {
+                        "programme" -> { channelId = parser.getAttributeValue(null, "channel") ?: ""; start = xmlTime(parser.getAttributeValue(null, "start") ?: ""); stop = xmlTime(parser.getAttributeValue(null, "stop") ?: ""); title = ""; desc = "" }
+                        "title" -> title = parser.nextText()
+                        "desc" -> desc = parser.nextText()
+                    }
+                    if (event == XmlPullParser.END_TAG && parser.name == "programme" && channelId.isNotBlank() && title.isNotBlank()) parsed.getOrPut(channelId) { mutableListOf() }.add(Program(start, stop, title, desc))
+                    event = parser.next()
+                }
+                stream.close()
+                handler.post { programs = parsed; drawGuide() }
+            } catch (e: Exception) { handler.post { status.text = "No se pudo cargar la guía EPG: ${e.message}" } }
+        }
+    }
+
+    private fun xmlTime(value: String): Long = try {
+        val base = value.take(14)
+        val sdf = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        val millis = sdf.parse(base)?.time ?: 0L
+        val offset = Regex("([+-])(\\d{2})(\\d{2})$").find(value)?.let { m -> (m.groupValues[2].toInt() * 3600 + m.groupValues[3].toInt() * 60) * if (m.groupValues[1] == "+") 1 else -1 } ?: 0
+        millis / 1000 - offset
+    } catch (_: Exception) { 0L }
+
+    private fun currentProgram(c: Channel): Program? = programs[c.epgId]?.firstOrNull { it.start <= System.currentTimeMillis()/1000 && it.stop > System.currentTimeMillis()/1000 }
+    private fun nextProgram(c: Channel): Program? = programs[c.epgId]?.filter { it.start > System.currentTimeMillis()/1000 }?.minByOrNull { it.start }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (pairActive && keyCode == KeyEvent.KEYCODE_BACK) { pairDialog?.dismiss(); pairActive = false; return true }
+        if (fullscreen) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_BACK -> { if (controlsVisible) { handler.removeCallbacks(hideControls); leaveFullscreen() } else leaveFullscreen(); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { zap(1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { zap(-1); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { togglePlayback(); showControls(); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (!controlsVisible) showControls() else when (controlChoice) {
+                        0 -> leaveFullscreen()
+                        2 -> if (pausedAt > 0) { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } else togglePlayback()
+                        else -> togglePlayback()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (!controlsVisible) showControls() else { controlChoice = (controlChoice - 1).coerceAtLeast(0); focusControl(); showControls() }; return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!controlsVisible) showControls() else { controlChoice = (controlChoice + 1).coerceAtMost(if (pausedAt > 0) 2 else 1); focusControl(); showControls() }; return true }
+            }
+        }
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> { if (channels.isNotEmpty()) { selected = (selected - 1).coerceAtLeast(0); drawGuide() }; return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> { if (channels.isNotEmpty()) { selected = (selected + 1).coerceAtMost(channels.lastIndex); drawGuide() }; return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (playing == selected && playing >= 0) enterFullscreen() else playSelected(); return true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { showSettings(); return true }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun zap(direction: Int) { if (channels.isEmpty()) return; selected = ((playing.coerceAtLeast(0) + direction) + channels.size) % channels.size; if (fullscreen) { leaveFullscreen(); playSelected(); enterFullscreen() } else playSelected() }
+
+    private fun showSettings() {
+        val options = arrayOf("Introducir enlace M3U", "Vincular mediante código QR", "Configurar guía EPG", "Eliminar lista guardada", "Cerrar")
+        AlertDialog.Builder(this).setTitle("Configuración de TV Live").setItems(options) { _, which ->
+            when (which) {
+                0 -> manualUrlDialog()
+                1 -> beginPairing()
+                2 -> epgUrlDialog()
+                3 -> AlertDialog.Builder(this).setMessage("¿Eliminar la URL guardada?").setPositiveButton("Eliminar") { _, _ -> prefs.edit().remove("playlist_url").apply(); player.stop(); channels.clear(); playing = -1; drawGuide(); beginPairing() }.setNegativeButton("Cancelar", null).show()
+            }
+        }.show()
+    }
+
+    private fun manualUrlDialog() {
+        val input = EditText(this).apply { hint = "https://..."; setSingleLine(true); setText(prefs.getString("playlist_url", "")) }
+        AlertDialog.Builder(this).setTitle("Introduce la URL M3U").setView(input).setPositiveButton("Vincular") { _, _ ->
+            val url = input.text.toString().trim()
+            if (url.startsWith("http://") || url.startsWith("https://")) loadPlaylist(url) else Toast.makeText(this, "URL no válida", Toast.LENGTH_LONG).show()
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun beginPairing() {
+        pairActive = true
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(30, 24, 30, 24); setBackgroundColor(navy) }
+        val qr = ImageView(this).apply { setImageBitmap(qrBitmap("https://tinyurl.com/tvlive-connect")); adjustViewBounds = true }
+        pairQrView = qr
+        layout.addView(qr, LinearLayout.LayoutParams(300, 300))
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(28, 0, 0, 0) }
+        right.addView(label("TV Live | Vincula tu lista M3U", 24, Color.WHITE, true))
+        right.addView(label("Desde tu celular: tinyurl.com/tvlive-connect", 17, Color.WHITE, false))
+        val pin = label("Código: conectando...", 22, Color.WHITE, true); right.addView(pin)
+        val manual = Button(this).apply { text = "Introducir URL manualmente"; setOnClickListener { pairDialog?.dismiss(); pairActive = false; manualUrlDialog() } }
+        right.addView(manual); layout.addView(right)
+        pairDialog = AlertDialog.Builder(this).setView(layout).setOnCancelListener { pairActive = false }.create()
+        pairDialog?.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        pairDialog?.show()
+        pairDialog?.window?.setLayout((resources.displayMetrics.widthPixels * .92).toInt(), (resources.displayMetrics.heightPixels * .78).toInt())
+        requestPair("create", pin)
+    }
+
+    private fun requestPair(action: String, pinView: TextView) {
+        io.execute {
+            try {
+                var endpoint = "https://script.google.com/macros/s/AKfycbyh9YVlA0we5-GPM7LpwdM5Y8KSL4O6DR-3IVmK4F5VmEZ081h1VCbB6hHnCHHnkXWI/exec?action=$action"
+                if (action == "poll") endpoint += "&code=$pairCode"
+                val conn = URL(endpoint).openConnection() as HttpURLConnection
+                conn.connectTimeout = 12000; conn.readTimeout = 12000
+                val result = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(result)
+                handler.post {
+                    when (json.optString("status")) {
+                        "ok" -> { pairCode = json.optString("code"); pairUrl = json.optString("url"); pairQrView?.setImageBitmap(qrBitmap(pairUrl)); pinView.text = "Código: ${json.optString("pin", pairCode)}"; handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000) }
+                        "ready" -> { val u = json.optString("url"); if (u.startsWith("http")) { pairDialog?.dismiss(); pairActive = false; loadPlaylist(u) } }
+                        "expired" -> { pairCode = ""; requestPair("create", pinView) }
+                        else -> { pinView.text = "No se pudo conectar. Puedes introducir la URL manualmente." }
+                    }
+                }
+            } catch (_: Exception) { handler.post { pinView.text = "Conexión no disponible. Usa la opción manual." } }
+        }
+    }
+
+    private fun qrBitmap(text: String): Bitmap? = try {
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 300, 300)
+        Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).also { b -> for (x in 0 until 300) for (y in 0 until 300) b.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE) }
+    } catch (_: Exception) { null }
+
+    override fun onDestroy() { handler.removeCallbacksAndMessages(null); stopBounce(); player.release(); io.shutdownNow(); super.onDestroy() }
+}
