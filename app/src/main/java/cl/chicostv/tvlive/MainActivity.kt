@@ -425,7 +425,7 @@ class MainActivity : Activity() {
         fullControls = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
         val back = playerControl("‹  VOLVER").apply { setOnClickListener { leaveFullscreen() } }
         pauseButton = playerControl(if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR").apply { setOnClickListener { togglePlayback(); showControls() } }
-        liveButton = playerControl("●  EN VIVO").apply { visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } }
+        liveButton = playerControl("●  VOLVER A EN VIVO").apply { visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0L; player.seekToDefaultPosition(); player.play(); showControls() } }
         listOf(back, pauseButton, liveButton).forEach { control ->
             val params = LinearLayout.LayoutParams(210, 76)
             params.setMargins(14, 0, 14, 0)
@@ -439,10 +439,8 @@ class MainActivity : Activity() {
         val delay = label("", 15, Color.WHITE, false).apply { gravity = Gravity.CENTER }
         fullOverlay.addView(delay, LinearLayout.LayoutParams(-1, 42))
         fullOverlay.tag = delay
-        if (signalActive) noSignalFull.bringToFront()
         showControls()
         pauseButton.requestFocus()
-        if (signalActive) noSignalFull.bringToFront()
     }
 
     private fun playerControl(caption: String): TextView = TextView(this).apply {
@@ -475,18 +473,26 @@ class MainActivity : Activity() {
     }
 
     private fun togglePlayback() {
-        if (player.isPlaying) { if (pausedAt == 0L) pausedAt = System.currentTimeMillis(); player.pause() }
-        else { player.play(); if (pausedAt == 0L) pausedAt = System.currentTimeMillis() }
+        if (player.isPlaying) {
+            pausedAt = System.currentTimeMillis()
+            player.pause()
+        } else {
+            player.play()
+            pausedAt = 0L
+        }
         if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR"
         updateOverlay()
+        showControls()
     }
 
     private fun showControls() {
         if (!fullscreen) return
         controlsVisible = true
         fullOverlay.visibility = View.VISIBLE
-        fullOverlay.bringToFront()
+        // La capa de "SIN SEÑAL" debe quedar sobre el video, pero debajo
+        // de los controles para que nunca tape los botones del reproductor.
         if (signalActive) noSignalFull.bringToFront()
+        fullOverlay.bringToFront()
         updateOverlay()
         handler.removeCallbacks(hideControls)
         if (player.isPlaying) handler.postDelayed(hideControls, 10000)
@@ -497,7 +503,7 @@ class MainActivity : Activity() {
         fullTitle = fullOverlay.getChildAt(0) as TextView
         fullTitle.text = "${channels.getOrNull(playing)?.name ?: "TV Live"}     |     ${if (signalActive) "SIN SEÑAL" else if (player.isPlaying) "EN VIVO" else "PAUSADO"}                         ${nowText()}"
         fullTitle.gravity = Gravity.CENTER
-        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Pausar" else "Reproducir"
+        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR"
         if (::liveButton.isInitialized) liveButton.visibility = if (pausedAt > 0) View.VISIBLE else View.GONE
         val delay = fullOverlay.tag as? TextView
         if (delay != null) delay.text = if (pausedAt > 0) "Desde la primera pausa: ${((System.currentTimeMillis()-pausedAt)/60000)}:${(((System.currentTimeMillis()-pausedAt)/1000)%60).toString().padStart(2,'0')}" else ""
