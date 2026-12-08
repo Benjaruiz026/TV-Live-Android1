@@ -21,6 +21,8 @@ jobs:
         with:
           gradle-version: 8.9
 
+      - name: Remove invalid duplicate images
+        run: rm -f app/src/main/res/drawable/[0-9]*.png
       - name: Build debug APK
         run: gradle :app:assembleDebug
 
