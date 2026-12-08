@@ -3,6 +3,7 @@ package cl.chicostv.tvlive
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -81,6 +82,17 @@ class MainActivity : Activity() {
     private var pairActive = false
     private var pairDialog: AlertDialog? = null
     private var pairQrView: ImageView? = null
+    private val logoCache = mutableMapOf<String, Bitmap>()
+    private var backPressCount = 0
+    private val backPressReset = Runnable {
+        val count = backPressCount
+        backPressCount = 0
+        if (count > 0) {
+            if (pairActive) { pairDialog?.dismiss(); pairActive = false }
+            else if (fullscreen) leaveFullscreen()
+            else super.onBackPressed()
+        }
+    }
     private val tick = object : Runnable { override fun run() { clock.text = nowText() + "   |   Canales"; if (fullscreen) updateOverlay(); if (playing >= 0 && player.playbackState == Player.STATE_BUFFERING && bufferingSince > 0 && System.currentTimeMillis() - bufferingSince > 15000) showNoSignal(); handler.postDelayed(this, 1000) } }
     private val hideControls = Runnable { if (fullscreen && player.isPlaying) { fullOverlay.visibility = View.GONE; controlsVisible = false } }
 
@@ -119,8 +131,8 @@ class MainActivity : Activity() {
                 val scale = minOf(v.width / 1280f, v.height / 720f)
                 pageContent.scaleX = scale
                 pageContent.scaleY = scale
-                pageContent.translationX = (v.width - 1280f) / 2f
-                pageContent.translationY = (v.height - 720f) / 2f
+                pageContent.translationX = (v.width - 1280f * scale) / 2f
+                pageContent.translationY = (v.height - 720f * scale) / 2f
             }
         }
 
@@ -136,9 +148,9 @@ class MainActivity : Activity() {
         previewFrame.addView(noSignalPreview, FrameLayout.LayoutParams(400, 225))
         pageContent.addView(previewFrame, FrameLayout.LayoutParams(400, 225).apply { leftMargin = 20; topMargin = 15 })
 
-        channelTitle = label("TV Live", 26, Color.WHITE, true)
+        channelTitle = label("TV Live", 26, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         pageContent.addView(channelTitle, FrameLayout.LayoutParams(810, 50).apply { leftMargin = 445; topMargin = 25 })
-        status = label("Pulsa MENU para agregar una lista M3U.", 17, Color.LTGRAY, false).apply { maxLines = 4 }
+        status = label("Escanea el código QR o pulsa BACK 3 veces para configurar tu lista M3U.", 17, Color.LTGRAY, false).apply { maxLines = 4; gravity = Gravity.CENTER }
         pageContent.addView(status, FrameLayout.LayoutParams(810, 110).apply { leftMargin = 445; topMargin = 85 })
 
         val header = View(this).apply { setBackgroundColor(Color.rgb(53, 70, 80)) }
@@ -152,7 +164,7 @@ class MainActivity : Activity() {
         }
         guideRows = FrameLayout(this)
         pageContent.addView(guideRows, FrameLayout.LayoutParams(1280, 680))
-        val hint = label("OK: reproducir / pantalla completa     ↑ ↓: canales     *: configurar lista y EPG", 14, Color.LTGRAY, false)
+        val hint = label("OK: reproducir / pantalla completa     ↑ ↓: canales     BACK x3: configuración", 14, Color.LTGRAY, false).apply { gravity = Gravity.CENTER }
         pageContent.addView(hint, FrameLayout.LayoutParams(1240, 35).apply { leftMargin = 20; topMargin = 681 })
 
         fullOverlay = LinearLayout(this).apply {
@@ -309,6 +321,23 @@ class MainActivity : Activity() {
         return resources.getIdentifier("channel_default", "drawable", packageName)
     }
 
+    private fun loadChannelLogo(view: ImageView, logoUrl: String) {
+        if (!logoUrl.startsWith("https://") && !logoUrl.startsWith("http://")) return
+        synchronized(logoCache) { logoCache[logoUrl] }?.let { view.setImageBitmap(it); return }
+        io.execute {
+            try {
+                val connection = URL(logoUrl).openConnection() as HttpURLConnection
+                connection.connectTimeout = 10000; connection.readTimeout = 10000; connection.instanceFollowRedirects = true
+                val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                connection.disconnect()
+                if (bitmap != null) {
+                    synchronized(logoCache) { logoCache[logoUrl] = bitmap }
+                    handler.post { if (view.tag == logoUrl) view.setImageBitmap(bitmap) }
+                }
+            } catch (_: Exception) { /* Bundled logo remains as fallback. */ }
+        }
+    }
+
     private fun drawGuide() {
         guideRows.removeAllViews()
         val now = System.currentTimeMillis() / 1000L
@@ -326,9 +355,10 @@ class MainActivity : Activity() {
             guideRows.addView(rowBg, FrameLayout.LayoutParams(1280, 47).apply { topMargin = y })
             guideRows.addView(label("${i + 1}", 15, Color.WHITE, false), FrameLayout.LayoutParams(48, 46).apply { leftMargin = 12; topMargin = y })
             val logo = ImageView(this).apply {
-                setImageResource(logoResource(c)); scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageResource(logoResource(c)); scaleType = ImageView.ScaleType.FIT_CENTER; tag = c.logo
             }
             guideRows.addView(logo, FrameLayout.LayoutParams(54, 38).apply { leftMargin = 62; topMargin = y + 4 })
+            loadChannelLogo(logo, c.logo)
             val prefix = if (i == playing) "> " else ""
             guideRows.addView(label(prefix + c.name, 15, Color.WHITE, i == selected), FrameLayout.LayoutParams(230, 46).apply { leftMargin = 124; topMargin = y })
 
@@ -379,14 +409,14 @@ class MainActivity : Activity() {
         fullOverlay.removeAllViews()
         fullOverlay.orientation = LinearLayout.VERTICAL
         fullOverlay.setPadding(24, 18, 24, 24)
-        val top = label("${channels.getOrNull(playing)?.name ?: "TV Live"}     |     EN VIVO                         ${nowText()}", 20, Color.WHITE, true)
+        val top = label("${channels.getOrNull(playing)?.name ?: "TV Live"}     |     EN VIVO                         ${nowText()}", 20, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         fullOverlay.addView(top, LinearLayout.LayoutParams(-1, 70))
         val spacer = Space(this)
         fullOverlay.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
         fullControls = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
-        val back = Button(this).apply { text = "Volver"; isFocusable = true; setOnClickListener { leaveFullscreen() } }
-        pauseButton = Button(this).apply { text = if (player.isPlaying) "Pausar" else "Reproducir"; isFocusable = true; setOnClickListener { togglePlayback(); showControls() } }
-        liveButton = Button(this).apply { text = "Volver al en vivo"; isFocusable = true; visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } }
+        val back = playerControl("‹  VOLVER").apply { setOnClickListener { leaveFullscreen() } }
+        pauseButton = playerControl(if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR").apply { setOnClickListener { togglePlayback(); showControls() } }
+        liveButton = playerControl("●  EN VIVO").apply { visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } }
         fullControls.addView(back); fullControls.addView(pauseButton); fullControls.addView(liveButton)
         fullOverlay.addView(fullControls, LinearLayout.LayoutParams(-1, 90))
         controlChoice = 1
@@ -402,6 +432,17 @@ class MainActivity : Activity() {
         if (signalActive) noSignalFull.bringToFront()
     }
 
+    private fun playerControl(caption: String): TextView = TextView(this).apply {
+        text = caption; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        isFocusable = true; isFocusableInTouchMode = true; setPadding(28, 16, 28, 16)
+        background = rounded(Color.rgb(31, 48, 67), 12)
+        setOnFocusChangeListener { view, focused ->
+            view.background = rounded(if (focused) Color.rgb(37, 133, 220) else Color.rgb(31, 48, 67), 12)
+            setTextColor(if (focused) Color.WHITE else Color.LTGRAY)
+            view.scaleX = if (focused) 1.05f else 1f; view.scaleY = if (focused) 1.05f else 1f
+        }
+    }
+
     private fun focusControl() {
         when (controlChoice) { 0 -> fullControls.getChildAt(0).requestFocus(); 1 -> fullControls.getChildAt(1).requestFocus(); 2 -> if (fullControls.childCount > 2) fullControls.getChildAt(2).requestFocus() }
     }
@@ -409,7 +450,7 @@ class MainActivity : Activity() {
     private fun togglePlayback() {
         if (player.isPlaying) { if (pausedAt == 0L) pausedAt = System.currentTimeMillis(); player.pause() }
         else { player.play(); if (pausedAt == 0L) pausedAt = System.currentTimeMillis() }
-        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Pausar" else "Reproducir"
+        if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR"
         updateOverlay()
     }
 
@@ -428,6 +469,7 @@ class MainActivity : Activity() {
         if (!fullscreen || !::fullOverlay.isInitialized) return
         fullTitle = fullOverlay.getChildAt(0) as TextView
         fullTitle.text = "${channels.getOrNull(playing)?.name ?: "TV Live"}     |     ${if (signalActive) "SIN SEÑAL" else if (player.isPlaying) "EN VIVO" else "PAUSADO"}                         ${nowText()}"
+        fullTitle.gravity = Gravity.CENTER
         if (::pauseButton.isInitialized) pauseButton.text = if (player.isPlaying) "Pausar" else "Reproducir"
         if (::liveButton.isInitialized) liveButton.visibility = if (pausedAt > 0) View.VISIBLE else View.GONE
         val delay = fullOverlay.tag as? TextView
@@ -493,7 +535,19 @@ class MainActivity : Activity() {
     private fun nextProgram(c: Channel): Program? = programs[c.epgId]?.filter { it.start > System.currentTimeMillis()/1000 }?.minByOrNull { it.start }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (pairActive && keyCode == KeyEvent.KEYCODE_BACK) { pairDialog?.dismiss(); pairActive = false; return true }
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event?.repeatCount == 0) {
+                backPressCount++
+                handler.removeCallbacks(backPressReset)
+                if (backPressCount >= 3) {
+                    backPressCount = 0
+                    if (pairActive) { pairDialog?.dismiss(); pairActive = false }
+                    if (fullscreen) leaveFullscreen()
+                    showSettings()
+                } else handler.postDelayed(backPressReset, 650)
+            }
+            return true
+        }
         if (fullscreen) {
             when (keyCode) {
                 KeyEvent.KEYCODE_BACK -> { if (controlsVisible) { handler.removeCallbacks(hideControls); leaveFullscreen() } else leaveFullscreen(); return true }
@@ -574,12 +628,33 @@ class MainActivity : Activity() {
                 handler.post {
                     when (json.optString("status")) {
                         "ok" -> { pairCode = json.optString("code"); pairUrl = json.optString("url"); pairQrView?.setImageBitmap(qrBitmap(pairUrl)); pinView.text = "Código: ${json.optString("pin", pairCode)}"; handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000) }
-                        "ready" -> { val u = json.optString("url"); if (u.startsWith("http")) { pairDialog?.dismiss(); pairActive = false; loadPlaylist(u) } }
+                        "waiting" -> {
+                            // El PIN debe permanecer visible mientras el teléfono guarda la M3U.
+                            handler.postDelayed({ if (pairActive) requestPair("poll", pinView) }, 3000)
+                        }
+                        "ready" -> {
+                            val u = json.optString("url")
+                            if (u.startsWith("http")) {
+                                pairDialog?.dismiss()
+                                pairActive = false
+                                loadPlaylist(u)
+                            } else {
+                                pinView.text = "La vinculación no devolvió una URL válida."
+                            }
+                        }
                         "expired" -> { pairCode = ""; requestPair("create", pinView) }
+                        "invalid" -> { pinView.text = "Código de vinculación no válido. Generando otro..."; pairCode = ""; handler.postDelayed({ if (pairActive) requestPair("create", pinView) }, 1000) }
                         else -> { pinView.text = "No se pudo conectar. Puedes introducir la URL manualmente." }
                     }
                 }
-            } catch (_: Exception) { handler.post { pinView.text = "Conexión no disponible. Usa la opción manual." } }
+            } catch (_: Exception) {
+                handler.post {
+                    if (pairActive) {
+                        if (action == "create") pinView.text = "No se pudo conectar. Reintentando..."
+                        handler.postDelayed({ if (pairActive) requestPair(if (action == "create") "create" else "poll", pinView) }, 3000)
+                    }
+                }
+            }
         }
     }
 
