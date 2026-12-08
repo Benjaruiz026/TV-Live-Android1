@@ -84,6 +84,10 @@ class MainActivity : Activity() {
     private var pairDialog: AlertDialog? = null
     private var pairQrView: ImageView? = null
     private val logoCache = mutableMapOf<String, Bitmap>()
+    private var logoResourceMap: Map<String, String>? = null
+    private lateinit var zapOverlay: LinearLayout
+    private lateinit var zapOverlayText: TextView
+    private val hideZapOverlay = Runnable { if (::zapOverlay.isInitialized) zapOverlay.visibility = View.GONE }
     private var backHoldTriggered = false
     private val backHoldAction = Runnable {
         backHoldTriggered = true
@@ -178,6 +182,21 @@ class MainActivity : Activity() {
         root.addView(fullOverlay, FrameLayout.LayoutParams(-1, -1))
         noSignalFull = createSignalLayer(1280, 720, preview = false).apply { visibility = View.GONE }
         root.addView(noSignalFull, FrameLayout.LayoutParams(-1, -1))
+        zapOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(22, 12, 28, 12)
+            background = rounded(0xDD101820.toInt(), 16)
+            elevation = 30f
+            visibility = View.GONE
+            isClickable = false
+        }
+        zapOverlayText = label("", 21, Color.WHITE, true).apply { maxLines = 2 }
+        zapOverlay.addView(zapOverlayText, LinearLayout.LayoutParams(-2, -2))
+        root.addView(zapOverlay, FrameLayout.LayoutParams(-2, 82, Gravity.BOTTOM or Gravity.LEFT).apply {
+            leftMargin = 38
+            bottomMargin = 42
+        })
         setContentView(root)
         root.requestFocus()
     }
@@ -340,16 +359,34 @@ class MainActivity : Activity() {
     private fun normalize(s: String): String = java.text.Normalizer.normalize(s.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD).replace("\\p{Mn}+".toRegex(), "").replace(Regex("\\s+"), " ")
 
     private fun logoResource(channel: Channel): Int {
-        val rawMap = assets.open("logos.json").bufferedReader().use { JSONObject(it.readText()) }
-        val map = JSONObject()
-        rawMap.keys().forEach { k -> map.put(normalize(k), rawMap.getString(k)) }
+        // logos.json se procesa una sola vez; drawGuide() puede ejecutarse muchas veces.
+        val map = logoResourceMap ?: run {
+            val parsed = assets.open("logos.json").bufferedReader().use { JSONObject(it.readText()) }
+            parsed.keys().asSequence().associate { key -> normalize(key) to parsed.getString(key) }
+                .also { logoResourceMap = it }
+        }
         val key = normalize(channel.name)
         val candidates = linkedSetOf(key)
         if (key.endsWith(" cl")) candidates.add(key.removeSuffix(" cl").trim())
         candidates.add(key.replace(" hd", "").trim())
         candidates.add(key.replace(" televisión", " television"))
-        for (candidate in candidates) if (map.has(candidate)) return resources.getIdentifier(map.getString(candidate), "drawable", packageName)
+        for (candidate in candidates) {
+            val resourceName = map[candidate] ?: continue
+            val resourceId = resources.getIdentifier(resourceName, "drawable", packageName)
+            if (resourceId != 0) return resourceId
+        }
         return resources.getIdentifier("channel_default", "drawable", packageName)
+    }
+
+    private fun showZapOverlay() {
+        if (!::zapOverlay.isInitialized || playing !in channels.indices) return
+        val channel = channels[playing]
+        zapOverlayText.text = "${playing + 1}  ·  ${channel.name}\nCAMBIANDO CANAL"
+        zapOverlay.visibility = View.VISIBLE
+        zapOverlay.bringToFront()
+        if (fullscreen && controlsVisible) fullOverlay.bringToFront()
+        handler.removeCallbacks(hideZapOverlay)
+        handler.postDelayed(hideZapOverlay, 1800)
     }
 
     private fun loadChannelLogo(view: ImageView, logoUrl: String) {
@@ -705,6 +742,7 @@ class MainActivity : Activity() {
         } else {
             drawGuide()
         }
+        showZapOverlay()
     }
 
     private fun showSettings() {
