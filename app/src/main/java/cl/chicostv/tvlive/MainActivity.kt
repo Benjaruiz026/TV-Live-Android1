@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -99,6 +100,10 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         prefs = getSharedPreferences("tv_live", MODE_PRIVATE)
         player = ExoPlayer.Builder(this).build()
+        val subtitlesEnabled = prefs.getBoolean("subtitles_enabled", true)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
+            .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
@@ -134,11 +139,21 @@ class MainActivity : Activity() {
                 // de un lienzo 1280x720; no volver a multiplicarlas por density.
                 val designWidthPx = 1280f
                 val designHeightPx = 720f
-                val scale = minOf(v.width / designWidthPx, v.height / designHeightPx)
-                pageContent.scaleX = scale
-                pageContent.scaleY = scale
-                pageContent.translationX = (v.width - designWidthPx * scale) / 2f
-                pageContent.translationY = (v.height - designHeightPx * scale) / 2f
+                val crtProfile = prefs.getString("display_profile", "1280x720") == "720x480"
+                if (crtProfile) {
+                    // Perfil 720x480: adapta el lienzo a la proporción 3:2 de este modo.
+                    pageContent.scaleX = v.width / designWidthPx
+                    pageContent.scaleY = v.height / designHeightPx
+                    pageContent.translationX = 0f
+                    pageContent.translationY = 0f
+                } else {
+                    // Predeterminado 1280x720: conserva la proporción 16:9.
+                    val scale = minOf(v.width / designWidthPx, v.height / designHeightPx)
+                    pageContent.scaleX = scale
+                    pageContent.scaleY = scale
+                    pageContent.translationX = (v.width - designWidthPx * scale) / 2f
+                    pageContent.translationY = (v.height - designHeightPx * scale) / 2f
+                }
             }
         }
         pageContent.layoutParams = FrameLayout.LayoutParams(1280, 720).apply { gravity = Gravity.TOP or Gravity.LEFT }
@@ -157,7 +172,7 @@ class MainActivity : Activity() {
 
         channelTitle = label("TV Live", 26, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         pageContent.addView(channelTitle, FrameLayout.LayoutParams(810, 50).apply { leftMargin = 445; topMargin = 25 })
-        status = label("Escanea el código QR o mantén BACK para configurar tu lista M3U.", 17, Color.LTGRAY, false).apply { maxLines = 4; gravity = Gravity.CENTER }
+        status = label("Escanea el código QR o mantén BACK para abrir Ajustes de app.", 17, Color.LTGRAY, false).apply { maxLines = 4; gravity = Gravity.CENTER }
         pageContent.addView(status, FrameLayout.LayoutParams(810, 110).apply { leftMargin = 445; topMargin = 85 })
 
         val header = View(this).apply { setBackgroundColor(Color.rgb(53, 70, 80)) }
@@ -171,7 +186,7 @@ class MainActivity : Activity() {
         }
         guideRows = FrameLayout(this)
         pageContent.addView(guideRows, FrameLayout.LayoutParams(1280, 680))
-        val hint = label("OK: reproducir / pantalla completa     CH+/CH−: cambiar canal     Mantén BACK: configuración", 14, Color.LTGRAY, false).apply { gravity = Gravity.CENTER }
+        val hint = label("OK: reproducir / pantalla completa     CH+/CH−: cambiar canal     Mantén BACK: Ajustes de app", 14, Color.LTGRAY, false).apply { gravity = Gravity.CENTER }
         pageContent.addView(hint, FrameLayout.LayoutParams(1240, 35).apply { leftMargin = 20; topMargin = 681 })
 
         fullOverlay = LinearLayout(this).apply {
@@ -643,15 +658,60 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings() {
-        val options = arrayOf("Introducir enlace M3U", "Vincular mediante código QR", "Configurar guía EPG", "Eliminar lista guardada", "Cerrar")
-        AlertDialog.Builder(this).setTitle("Configuración de TV Live").setItems(options) { _, which ->
-            when (which) {
-                0 -> manualUrlDialog()
-                1 -> beginPairing()
-                2 -> epgUrlDialog()
-                3 -> AlertDialog.Builder(this).setMessage("¿Eliminar la URL guardada?").setPositiveButton("Eliminar") { _, _ -> prefs.edit().remove("playlist_url").apply(); player.stop(); channels.clear(); playing = -1; drawGuide(); beginPairing() }.setNegativeButton("Cancelar", null).show()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 18, 28, 8)
+        }
+        val subtitles = CheckBox(this).apply {
+            text = "Activar subtítulos"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean("subtitles_enabled", true)
+        }
+        panel.addView(subtitles)
+
+        panel.addView(label("Formato de interfaz", 16, Color.LTGRAY, true))
+        val modes = arrayOf("1280×720 (Predeterminado)", "720×480 (CRT)")
+        val modeSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
+            setSelection(if (prefs.getString("display_profile", "1280x720") == "720x480") 1 else 0)
+        }
+        panel.addView(modeSpinner, LinearLayout.LayoutParams(-1, 56))
+        panel.addView(label("El formato adapta la interfaz; la salida HDMI se configura en Android TV.", 13, Color.LTGRAY, false))
+
+        val changeList = Button(this).apply { text = "Cambiar lista M3U" }
+        val pair = Button(this).apply { text = "Vincular lista mediante QR" }
+        val epg = Button(this).apply { text = "Configurar guía EPG" }
+        panel.addView(changeList)
+        panel.addView(pair)
+        panel.addView(epg)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Ajustes de app")
+            .setView(panel)
+            .setPositiveButton("Guardar", null)
+            .setNegativeButton("Cerrar", null)
+            .create()
+        changeList.setOnClickListener { dialog.dismiss(); manualUrlDialog() }
+        pair.setOnClickListener { dialog.dismiss(); beginPairing() }
+        epg.setOnClickListener { dialog.dismiss(); epgUrlDialog() }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val enabled = subtitles.isChecked
+                prefs.edit()
+                    .putBoolean("subtitles_enabled", enabled)
+                    .putString("display_profile", if (modeSpinner.selectedItemPosition == 1) "720x480" else "1280x720")
+                    .apply()
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+                    .build()
+                root.requestLayout()
+                pageContent.requestLayout()
+                Toast.makeText(this, "Ajustes guardados", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
             }
-        }.show()
+        }
+        dialog.show()
     }
 
     private fun manualUrlDialog() {
