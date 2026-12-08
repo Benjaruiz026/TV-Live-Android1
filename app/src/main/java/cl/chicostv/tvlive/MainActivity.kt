@@ -101,8 +101,10 @@ class MainActivity : Activity() {
         prefs = getSharedPreferences("tv_live", MODE_PRIVATE)
         player = ExoPlayer.Builder(this).build()
         val subtitlesEnabled = prefs.getBoolean("subtitles_enabled", true)
+        val savedAudioLanguage = prefs.getString("audio_language", "") ?: ""
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
+            .setPreferredAudioLanguages(*if (savedAudioLanguage.isBlank()) emptyArray() else arrayOf(savedAudioLanguage))
             .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -447,17 +449,19 @@ class MainActivity : Activity() {
         fullControls = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
         val back = playerControl("‹  VOLVER").apply { setOnClickListener { leaveFullscreen() } }
         pauseButton = playerControl(if (player.isPlaying) "Ⅱ  PAUSAR" else "▶  REPRODUCIR").apply { setOnClickListener { togglePlayback(); showControls() } }
+        val audioButton = playerControl("♫  AUDIO").apply { setOnClickListener { showAudioSettings() } }
         liveButton = playerControl("●  VOLVER A EN VIVO").apply { visibility = if (pausedAt > 0) View.VISIBLE else View.GONE; setOnClickListener { pausedAt = 0L; player.seekToDefaultPosition(); player.play(); showControls() } }
-        listOf(back, pauseButton, liveButton).forEach { control ->
+        listOf(back, pauseButton, audioButton, liveButton).forEach { control ->
             val params = LinearLayout.LayoutParams(210, 76)
-            params.setMargins(14, 0, 14, 0)
+            params.setMargins(10, 0, 10, 0)
             fullControls.addView(control, params)
         }
         fullOverlay.addView(fullControls, LinearLayout.LayoutParams(-1, 90))
         controlChoice = 1
         back.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 0 }
         pauseButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 1 }
-        liveButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 2 }
+        audioButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 2 }
+        liveButton.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) controlChoice = 3 }
         val delay = label("", 15, Color.WHITE, false).apply { gravity = Gravity.CENTER }
         fullOverlay.addView(delay, LinearLayout.LayoutParams(-1, 42))
         fullOverlay.tag = delay
@@ -491,7 +495,45 @@ class MainActivity : Activity() {
     }
 
     private fun focusControl() {
-        when (controlChoice) { 0 -> fullControls.getChildAt(0).requestFocus(); 1 -> fullControls.getChildAt(1).requestFocus(); 2 -> if (fullControls.childCount > 2) fullControls.getChildAt(2).requestFocus() }
+        if (controlChoice in 0 until fullControls.childCount) fullControls.getChildAt(controlChoice).requestFocus()
+    }
+
+    private fun showAudioSettings() {
+        val audioTracks = linkedMapOf<String, String>()
+        player.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_AUDIO }
+            .forEach { group ->
+                for (index in 0 until group.length) {
+                    if (!group.isTrackSupported(index)) continue
+                    val format = group.getTrackFormat(index)
+                    val language = format.language?.takeIf { it.isNotBlank() } ?: continue
+                    val languageName = Locale.forLanguageTag(language).getDisplayLanguage(Locale("es")).ifBlank { language }
+                    val label = format.label?.takeIf { it.isNotBlank() } ?: languageName
+                    audioTracks.putIfAbsent(language, "$label ($languageName)")
+                }
+            }
+        if (audioTracks.isEmpty()) {
+            Toast.makeText(this, "Este canal no informa idiomas de audio disponibles.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val languages = listOf("") + audioTracks.keys.toList()
+        val labels = listOf("Automático / predeterminado") + audioTracks.values.toList()
+        val savedLanguage = prefs.getString("audio_language", "") ?: ""
+        val selectedIndex = languages.indexOf(savedLanguage).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Idioma de audio")
+            .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, which ->
+                val language = languages[which]
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setPreferredAudioLanguages(*if (language.isBlank()) emptyArray() else arrayOf(language))
+                    .build()
+                prefs.edit().putString("audio_language", language).apply()
+                Toast.makeText(this, "Audio: " + labels[which], Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                showControls()
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
     }
 
     private fun togglePlayback() {
@@ -615,13 +657,14 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     if (!controlsVisible) showControls() else when (controlChoice) {
                         0 -> leaveFullscreen()
-                        2 -> if (pausedAt > 0) { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() } else togglePlayback()
+                        2 -> showAudioSettings()
+                        3 -> if (pausedAt > 0) { pausedAt = 0; player.seekToDefaultPosition(); player.play(); showControls() }
                         else -> togglePlayback()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> { if (!controlsVisible) showControls() else { controlChoice = (controlChoice - 1).coerceAtLeast(0); focusControl(); showControls() }; return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!controlsVisible) showControls() else { controlChoice = (controlChoice + 1).coerceAtMost(if (pausedAt > 0) 2 else 1); focusControl(); showControls() }; return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!controlsVisible) showControls() else { controlChoice = (controlChoice + 1).coerceAtMost(if (pausedAt > 0) 3 else 2); focusControl(); showControls() }; return true }
             }
         }
         when (keyCode) {
