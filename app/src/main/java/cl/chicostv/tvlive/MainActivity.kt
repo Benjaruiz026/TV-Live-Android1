@@ -369,6 +369,7 @@ class MainActivity : Activity() {
         "bob esponja 24/7" to "https://static.wikia.nocookie.net/doblaje/images/3/39/Bob_Esponja_logo.png/revision/latest?cb=20210627192448&path-prefix=es",
         "icarly 24/7" to "https://static.wikia.nocookie.net/samcat/images/6/63/Icarly-logo-2.png/revision/latest?cb=20130210003102&path-prefix=es",
         "mr. bean 24/7" to "https://static.wikia.nocookie.net/logopedia/images/7/78/Mr._Bean_%28animated_series%2C_stacked%29.svg/revision/latest/scale-to-width-down/250?cb=20260201140906",
+        "mr. bean an 24/7" to "https://raw.githubusercontent.com/Benjaruiz026/TV-Live-Android1/beta2-androidtv-fixes/app/src/main/res/drawable-nodpi/mr_bean_an.webp",
         "hbo xtreme" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/HBO_Xtreme.svg/3840px-HBO_Xtreme.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
         "hbo xtreme sd" to "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/HBO_Xtreme.svg/3840px-HBO_Xtreme.svg.png?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=thumbnail",
         "warner channel" to "https://static.wikia.nocookie.net/logopedia/images/7/7e/Warner_%282018%29.png/revision/latest?cb=20190208204234&path-prefix=es",
